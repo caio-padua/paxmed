@@ -1,3 +1,8 @@
+# Cópia dedicada no GitHub — 09/12/2026
+- [x] Criar `caio-padua/paxmed` com os arquivos na raiz, sem `.env`, e conferir a cópia arquivo por arquivo: 320 iguais, nenhuma ausente ou sobrando.
+- [x] Tornar `caio-padua/paxmed` público, como o dono decidiu.
+- [x] Renomear a cópia antiga em `caiolovable-sites` para `paxmed-antigo/`: 320 arquivos conferidos, nenhuma sobra da pasta antiga.
+
 # Padrão das marcas e campos de entrada — 08/12/2026
 - [x] Compactar marca PAXCARE e padronizar campos pela referência PAXMED, preservando textos e fluxo visual.
 - [x] Verificar CPF, senha oculta/revelada e teclado, além das quatro credenciais nas três entradas em 896/390/320 px; mesmas dimensões e acabamento, 24 testes aprovados, sem autenticação real local ou mudanças no projeto PAXCARE independente.
