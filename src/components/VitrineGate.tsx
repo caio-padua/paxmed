@@ -1,0 +1,270 @@
+import { useEffect, useMemo, useState } from "react";
+import { toast } from "sonner";
+import { useLang, tr } from "@/contexts/LanguageContext";
+import { content } from "@/content/parxis";
+import { PaxmedStaticLogo } from "@/components/PaxmedStaticLogo";
+import { EntryPhoneMode } from "@/components/EntryPhoneMode";
+import { formatClinicIdentifier, validateClinicIdentifier } from "@/lib/entry-input";
+import { PaxcareEntryBrand } from "@/components/paciente/PaxcareEntryBrand";
+import {
+  formatCpf,
+  formatPhone,
+  formatIntlPhone,
+  formatName,
+  validateIntlPhone,
+  validateCpf,
+  validatePhone,
+  isAccessGranted,
+  grantAccess,
+  revokeAccess,
+  submitVitrineLead,
+  type VitrinePayload,
+} from "@/lib/vitrine-gate";
+
+interface VitrineGateProps {
+  tipo: "paciente" | "clinica";
+  heading?: string;
+  children: React.ReactNode;
+}
+
+export function VitrineGate({ tipo, children, heading }: VitrineGateProps) {
+  const { lang } = useLang();
+  const c = content.vitrine.form;
+  const [granted, setGranted] = useState(() => isAccessGranted(tipo));
+  const [nome, setNome] = useState("");
+  const [cpf, setCpf] = useState("");
+  const [telefone, setTelefone] = useState("");
+  const [intl, setIntl] = useState(false);
+  const [consent, setConsent] = useState(false);
+  const [loading, setLoading] = useState(false);
+  // Anti-spam invisível: honeypot + time-trap. Zero fricção para humanos.
+  const [website, setWebsite] = useState(""); // honeypot — humanos nunca preenchem
+  const [mountedAt] = useState(() => Date.now());
+
+  useEffect(() => {
+    setGranted(isAccessGranted(tipo));
+  }, [tipo]);
+
+  const title = useMemo(
+    () => heading ?? (tipo === "paciente" ? tr(c.patientTitle, lang) : tr(c.clinicTitle, lang)),
+    [c, tipo, lang, heading],
+  );
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (loading) return;
+
+    // Bot detectado: honeypot preenchido OU submit em menos de 2.5s.
+    if (website.trim() !== "" || Date.now() - mountedAt < 2500) {
+      toast.error(tr(c.toasts.botDetected, lang));
+      return;
+    }
+
+    const nomeClean = nome.trim();
+    if (nomeClean.length < 3 || nomeClean.length > 120) {
+      toast.error(tr(c.toasts.nameShort, lang));
+      return;
+    }
+    if (tipo === "clinica" ? !validateClinicIdentifier(cpf) : !validateCpf(cpf)) {
+      toast.error(tipo === "clinica" ? (lang === "pt" ? "Informe um CPF ou CNPJ válido." : "Enter a valid CPF or CNPJ.") : tr(c.toasts.cpfInvalid, lang));
+      return;
+    }
+    if (!(intl ? validateIntlPhone(telefone) : validatePhone(telefone))) {
+      toast.error(tr(c.toasts.phoneInvalid, lang));
+      return;
+    }
+    if (!consent) {
+      toast.error(tr(c.toasts.consentRequired, lang));
+      return;
+    }
+
+    const payload: VitrinePayload = {
+      tipo,
+      nome: nomeClean,
+      cpf: cpf.replace(/\D/g, "").length === 11 ? cpf.replace(/\D/g, "") : "",
+      telefone: intl ? `+${telefone.replace(/\D/g, "")}` : telefone.replace(/\D/g, ""),
+      source: "paxmed-vitrine",
+    };
+    if (tipo === "clinica" && cpf.replace(/\D/g, "").length === 14) {
+      payload.cnpj = cpf.replace(/\D/g, "");
+    }
+
+    // UTM da URL, se presente — apenas os 5 campos permitidos.
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const utmKeys = ["utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term"] as const;
+      const utm: Record<string, string> = {};
+      utmKeys.forEach((k) => {
+        const v = params.get(k);
+        if (v) utm[k] = v;
+      });
+      if (Object.keys(utm).length > 0) payload.utm = utm;
+    } catch {
+      /* noop */
+    }
+
+    setLoading(true);
+    const result = await submitVitrineLead(payload);
+    setLoading(false);
+
+    if ("error" in result) {
+      if (result.code === "rate_limited") {
+        toast.error(tr(c.toasts.rateLimited, lang));
+      } else {
+        toast.error(result.error);
+      }
+      return;
+    }
+
+    grantAccess(tipo);
+    setGranted(true);
+  };
+
+  if (granted) {
+    return (
+      <>
+        {children}
+        <div className="fixed bottom-4 right-4 z-40 hidden sm:flex items-center gap-2 rounded-full border border-[color:var(--gold)]/30 bg-black/60 px-3 py-1.5 text-[10px] uppercase tracking-[0.28em] text-foreground/70 backdrop-blur">
+          <span>{tr(content.vitrine.already.title, lang)}</span>
+          <button
+            type="button"
+            onClick={() => {
+              revokeAccess(tipo);
+              setGranted(false);
+            }}
+            className="text-[color:var(--gold)] hover:underline"
+          >
+            {tr(content.vitrine.already.reset, lang)}
+          </button>
+        </div>
+      </>
+    );
+  }
+
+  return (
+    <div className="paxmed-entry-column">
+    <div className="parxis-login-card rounded-xl p-5 sm:p-8 md:p-10 relative">
+      <div className="paxmed-login-brand-veil" aria-hidden />
+      {tipo === "paciente" ? <PaxcareEntryBrand idioma={lang} modeloAssinatura /> : <PaxmedStaticLogo symbol={false} className="justify-center mb-6" />}
+      <p className="text-[11px] uppercase tracking-[0.42em] text-[color:var(--gold)] text-center">
+        {tr(content.vitrine.gate.eyebrow, lang)}
+      </p>
+      <h2 className="mt-3 font-serif text-[26px] md:text-[30px] text-center leading-tight">
+        {title}
+      </h2>
+      <div className="parxis-gold-rule w-16 mx-auto my-5" />
+
+      <form onSubmit={handleSubmit} className="space-y-4" noValidate>
+        {/* Honeypot: campo escondido de acessibilidade e visualmente. Bots preenchem, humanos não. */}
+        <div
+          aria-hidden="true"
+          style={{
+            position: "absolute",
+            left: "-10000px",
+            top: "auto",
+            width: 1,
+            height: 1,
+            overflow: "hidden",
+            opacity: 0,
+            pointerEvents: "none",
+          }}
+        >
+          <label>
+            Website
+            <input
+              type="text"
+              tabIndex={-1}
+              autoComplete="off"
+              value={website}
+              onChange={(e) => setWebsite(e.target.value)}
+            />
+          </label>
+        </div>
+        <label className="block">
+          <span className="block text-[11px] uppercase tracking-[0.32em] text-[color:var(--gold)] mb-2">
+            {tr(c.nameLabel, lang)}
+          </span>
+          <div className="parxis-login-field">
+            <input
+              type="text"
+              autoComplete="name"
+              required
+              value={nome}
+              onChange={(e) => setNome(formatName(e.target.value))}
+              autoCapitalize="characters"
+              spellCheck={false}
+              placeholder={tr(c.namePh, lang)}
+              maxLength={120}
+            />
+          </div>
+        </label>
+
+        <label className="block">
+          <span className="block text-[11px] uppercase tracking-[0.32em] text-[color:var(--gold)] mb-2">
+            {tipo === "clinica" ? (lang === "pt" ? "CPF ou CNPJ" : "CPF or CNPJ") : tr(c.cpfLabel, lang)}
+          </span>
+          <div className="parxis-login-field">
+            <input
+              type="text"
+              inputMode="numeric"
+              autoComplete="off"
+              required
+              value={cpf}
+              onChange={(e) => setCpf(tipo === "clinica" ? formatClinicIdentifier(e.target.value) : formatCpf(e.target.value))}
+              placeholder={tipo === "clinica" ? (lang === "pt" ? "CPF do responsável ou CNPJ da clínica" : "Owner's CPF or clinic's CNPJ") : tr(c.cpfPh, lang)}
+              maxLength={tipo === "clinica" ? 18 : 14}
+            />
+          </div>
+        </label>
+
+        <div>
+        <label className="block">
+          <span className="block text-[11px] uppercase tracking-[0.32em] text-[color:var(--gold)] mb-2">
+            {tr(c.phoneLabel, lang)}
+          </span>
+          <div className="parxis-login-field">
+            <input
+              type="text"
+              inputMode="tel"
+              autoComplete="tel"
+              required
+              value={telefone}
+              onChange={(e) => setTelefone(intl ? formatIntlPhone(e.target.value) : formatPhone(e.target.value))}
+              placeholder={intl ? "+351 912345678" : tr(c.phonePh, lang)}
+              maxLength={intl ? 16 : 15}
+            />
+          </div>
+        </label>
+          <EntryPhoneMode international={intl} language={lang} disabled={loading}
+              onChange={(next) => {
+                if (next === intl) return;
+                setIntl(next);
+                setTelefone(next ? "+" : "");
+              }}
+          />
+        </div>
+
+        <label className="flex items-start gap-3 cursor-pointer group">
+          <input
+            type="checkbox"
+            checked={consent}
+            onChange={(e) => setConsent(e.target.checked)}
+            className="paxmed-entry-check mt-1 shrink-0"
+          />
+          <span className="text-[12px] leading-relaxed text-foreground/80 group-hover:text-foreground transition-colors">
+            {tr(c.consent, lang)}
+          </span>
+        </label>
+
+        <button
+          type="submit"
+          disabled={loading}
+          className="parxis-btn parxis-btn-primary w-full mt-2"
+        >
+          <span>{loading ? tr(c.submitting, lang) : tr(c.submit, lang)}</span>
+        </button>
+      </form>
+    </div>
+    </div>
+  );
+}
